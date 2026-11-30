@@ -1,0 +1,53 @@
+workflows:
+  android-apk:
+    name: HUIDU TV - Android APK test
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+    scripts:
+      - name: Prepare project
+        script: bash scripts/bootstrap.sh
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - name: Build APK
+        script: |
+          python3 - <<'PYFIX'
+          import os
+          from pathlib import Path
+          import json
+          from urllib.parse import urlparse, unquote
+          config = Path('.dart_tool/package_config.json').resolve()
+          packages = json.loads(config.read_text())['packages']
+          package = next(p for p in packages if p['name'] == 'flutter_inappwebview_android')
+          uri = urlparse(package['rootUri'])
+          root = Path(unquote(uri.path)) if uri.scheme == 'file' else (config.parent / unquote(uri.path)).resolve()
+          gradle = root / 'android' / 'build.gradle'
+          original = gradle.read_text()
+          updated = original.replace('proguard-android.txt', 'proguard-android-optimize.txt')
+          if original != updated:
+              gradle.write_text(updated)
+              print('Patched:', gradle)
+          else:
+              print('No legacy ProGuard reference found:', gradle)
+          PYFIX
+          flutter build apk --debug
+    artifacts:
+      - build/app/outputs/flutter-apk/*.apk
+  ios-unsigned:
+    name: HUIDU TV - iOS build unsigned
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Prepare project
+        script: bash scripts/bootstrap.sh
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - name: Build iOS
+        script: flutter build ios --release --no-codesign
+    artifacts:
+      - build/ios/iphoneos/*.app
